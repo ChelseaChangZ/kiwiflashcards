@@ -72,9 +72,11 @@ function deepMerge(a, b) {
   }
   return a;
 }
-const saveCards = () => store.set('fc_cards', cards);
+const saveCards = () => { store.set('fc_cards', cards); markDirty(); };
 const saveSettings = () => store.set('fc_settings', settings);
-const saveLog = () => store.set('fc_log', log);
+const saveLog = () => { store.set('fc_log', log); markDirty(); };
+// 本机有没有还没同步到云端的改动
+function markDirty() { if (typeof syncState !== 'undefined' && !markDirty.off) { syncState.dirty = true; saveSync(); } }
 const saveTips = () => store.set('fc_tips', tips);
 
 function toast(msg, ms = 2200) {
@@ -875,7 +877,8 @@ function renderSettings() {
         <label class="field grow" style="margin:4px 0"><span>数据仓库名</span><input type="text" id="ghRepo" value="${esc(gh.repo)}" autocapitalize="off"></label>
       </div>
       <label class="field"><span>GitHub token（只对数据仓库有读写权限的那一把）</span><input type="password" id="ghToken" value="${esc(gh.token)}" placeholder="github_pat_…" autocomplete="off"></label>
-      <label class="check"><input type="checkbox" id="ghAuto" ${gh.auto ? 'checked' : ''}> 每次练完、导入或编辑卡片后自动同步</label>
+      <label class="check"><input type="checkbox" id="ghAuto" ${gh.auto ? 'checked' : ''}> 每次练完、导入或编辑卡片后自动上传</label>
+      <p class="muted small" style="margin:2px 0 0">打开 app 时会自动检查云端，有别的设备更新的数据就自动拉下来。</p>
       <div class="row" style="margin-top:8px">
         <button class="btn small mint" id="ghUp">立即同步</button>
         <button class="btn ghost small" id="ghDown">从云端恢复</button>
@@ -909,8 +912,12 @@ function renderSettings() {
       $('#testOut').textContent = r.verdict === 'correct' || r.verdict === 'acceptable' ? '✅ 可以用！' : '✅ 连上了';
     } catch (e) { $('#testOut').textContent = '❌ ' + (e.message === 'NO_KEY' ? '先填 key' : e.message); }
   });
-  const ghSave = () => { gh.owner = $('#ghOwner').value.trim(); gh.repo = $('#ghRepo').value.trim(); gh.token = $('#ghToken').value.trim(); gh.auto = $('#ghAuto').checked; saveGh(); };
-  ['#ghOwner', '#ghRepo', '#ghToken', '#ghAuto'].forEach((sel) => $(sel).addEventListener('change', ghSave));
+  const ghSave = () => {
+    const before = gh.token + gh.owner + gh.repo;
+    gh.owner = $('#ghOwner').value.trim(); gh.repo = $('#ghRepo').value.trim(); gh.token = $('#ghToken').value.trim(); gh.auto = $('#ghAuto').checked; saveGh();
+    return before !== gh.token + gh.owner + gh.repo;
+  };
+  ['#ghOwner', '#ghRepo', '#ghToken', '#ghAuto'].forEach((sel) => $(sel).addEventListener('change', () => { if (ghSave() && gh.token) pullOnOpen({ force: true }); }));
   const ghOut = (html) => { $('#ghOut').innerHTML = html; };
   $('#ghUp').addEventListener('click', async () => {
     ghSave();
@@ -974,7 +981,9 @@ function applyBackup(d) {
   if (d.app !== 'kiwiflashcards' || !d.cards) throw new Error('不是 Kiwi Flashcards 的备份文件');
   cards = d.cards; log = d.log || {}; tips = d.tips || {};
   settings = deepMerge(deepMerge(structuredClone(DEFAULT_SETTINGS), d.settings || {}), { apiKey: settings.apiKey });
+  markDirty.off = true;
   saveCards(); saveLog(); saveTips(); saveSettings();
+  markDirty.off = false;
 }
 
 // ---------- GitHub 云端同步 ----------
@@ -1085,6 +1094,7 @@ async function syncUp({ force = false, quiet = false } = {}) {
     const summary = statusSummary();
     await ghPut('status.json', JSON.stringify(summary, null, 2), statusFile?.sha, `sync status ${stamp}`);
     syncState.at = summary.updatedAtMs;
+    syncState.dirty = false;
     saveSync();
     if (!quiet) toast('☁️ 已同步到 GitHub');
     return 'ok';
@@ -1099,9 +1109,55 @@ async function syncDown() {
   const d = JSON.parse(text);
   applyBackup(d);
   syncState.at = Date.now();
+  syncState.dirty = false;
   saveSync();
   return d;
 }
+
+// 打开 app / 切回 app 时：云端有别的设备更新的数据就拉下来。
+// 本机没有未上传的练习 → 自动拉取；本机也有新练习 → 弹窗让你选。
+let lastPullCheck = 0;
+async function pullOnOpen({ force = false } = {}) {
+  if (!gh.token || session || syncing) return;
+  if (!force && Date.now() - lastPullCheck < 60 * 1000) return;
+  lastPullCheck = Date.now();
+  let meta;
+  try {
+    const f = await ghFetch('status.json');
+    if (!f) return;
+    meta = JSON.parse(b64decode(f.content));
+  } catch { return; } // 没网或 token 有问题时安静跳过
+  const cloudNewer = meta.deviceId !== deviceId && (meta.updatedAtMs || 0) > (syncState.at || 0);
+  if (!cloudNewer || session) return;
+  const localEmpty = Object.keys(cards).length === 0;
+  if (!syncState.dirty || localEmpty) {
+    try {
+      const d = await syncDown();
+      toast(`☁️ 已拉取云端最新数据（${Object.keys(d.cards).length} 张卡片）`, 2500);
+      if (!session) setTab(currentTab);
+    } catch (e) { toast('☁️ 拉取失败：' + e.message, 3500); }
+    return;
+  }
+  const when = new Date(meta.updatedAtMs).toLocaleString('zh-CN', { hour12: false });
+  openModal(`
+    <h2>☁️ 两边都有新练习</h2>
+    <p>云端有另一台设备在 <b>${esc(when)}</b> 上传的数据，这台设备上也有还没上传的练习。两份没法合并，请选一份保留：</p>
+    <p class="muted small">云端：今天练了 ${meta.today?.reviewed ?? '?'} 张 · 连续打卡 ${meta.streak ?? '?'} 天<br>
+    这台设备：今天练了 ${log[todayStr()]?.reviewed || 0} 张 · 连续打卡 ${streak()} 天</p>
+    <div class="row end" style="margin-top:14px">
+      <button class="btn ghost" id="keepLocal">保留这台设备的</button>
+      <button class="btn" id="useCloud">用云端的</button>
+    </div>`);
+  $('#useCloud').addEventListener('click', async () => {
+    closeModal();
+    try { await syncDown(); toast('☁️ 已换成云端数据'); setTab(currentTab); } catch (e) { toast('☁️ 拉取失败：' + e.message, 3500); }
+  });
+  $('#keepLocal').addEventListener('click', async () => {
+    closeModal();
+    try { await syncUp({ force: true }); } catch (e) { toast('☁️ 同步失败：' + e.message, 3500); }
+  });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullOnOpen(); });
 // 练完、导入、编辑后自动同步（静默；冲突时提醒一次）
 let syncTimer = null;
 function syncSoon() {
@@ -1111,7 +1167,7 @@ function syncSoon() {
     try {
       const r = await syncUp({ quiet: true });
       if (r === 'ok') toast('☁️ 已自动同步', 1500);
-      if (r === 'conflict') toast('☁️ 云端有其他设备的新数据，去「设置 → GitHub 同步」选择保留哪一份', 4500);
+      if (r === 'conflict') pullOnOpen({ force: true });
     } catch (e) { toast('☁️ 同步失败：' + e.message, 3500); }
   }, 1200);
 }
@@ -1129,3 +1185,4 @@ $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') clos
 // ---------- 启动 ----------
 if ('speechSynthesis' in window) speechSynthesis.getVoices();
 setTab('home');
+pullOnOpen({ force: true });
