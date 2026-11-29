@@ -53,6 +53,7 @@ const DEFAULT_SETTINGS = {
   apiKey: '',
   model: 'claude-haiku-5-5',
   newPerDay: 20,
+  dailyGoal: 20,
   purpose: 'auto',
   accent: 'en-US',
   show: { collocation: true, context: true, example: true, point: true, scene: true, drill: true },
@@ -109,6 +110,7 @@ function schedule(card, grade) {
   const t = todayStr();
   log[t] = log[t] || { reviewed: 0, newByType: {} };
   log[t].reviewed++;
+  log[t].goal = settings.dailyGoal;
   if (wasNew) log[t].newByType[card.type] = (log[t].newByType[card.type] || 0) + 1;
   saveLog();
   saveCards();
@@ -145,12 +147,73 @@ function buildQueue(types) {
   return [...due, ...fresh].map((c) => c.id);
 }
 
+// ---------- 打卡 ----------
+// 当天练习数 >= 打卡门槛 = 打卡成功。过去的日子按当天记录的门槛算，今天按现在的设置算。
+function goalFor(date) { return date === todayStr() ? settings.dailyGoal : (log[date]?.goal ?? settings.dailyGoal); }
+function studied(date) { return (log[date]?.reviewed || 0) > 0; }
+function checkedIn(date) { return studied(date) && log[date].reviewed >= Math.max(1, goalFor(date)); }
+
 function streak() {
   let n = 0;
   const d = new Date();
-  if (!log[todayStr(d)]?.reviewed) d.setDate(d.getDate() - 1);
-  while (log[todayStr(d)]?.reviewed) { n++; d.setDate(d.getDate() - 1); }
+  if (!checkedIn(todayStr(d))) d.setDate(d.getDate() - 1); // 今天还没打卡不算断
+  while (checkedIn(todayStr(d))) { n++; d.setDate(d.getDate() - 1); }
   return n;
+}
+function bestStreak() {
+  const days = Object.keys(log).filter(checkedIn).sort();
+  let best = 0, cur = 0, prev = null;
+  for (const day of days) {
+    const t = new Date(day + 'T12:00:00').getTime();
+    cur = prev != null && Math.round((t - prev) / DAY) === 1 ? cur + 1 : 1;
+    best = Math.max(best, cur);
+    prev = t;
+  }
+  return best;
+}
+
+let calMonth = null; // 'YYYY-MM'
+function calendarHtml() {
+  const now = new Date();
+  const today = todayStr(now);
+  if (!calMonth) calMonth = today.slice(0, 7);
+  const [y, m] = calMonth.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const days = new Date(y, m, 0).getDate();
+  const lead = (first.getDay() + 6) % 7; // 周一开头
+  let cells = '';
+  for (let i = 0; i < lead; i++) cells += '<div class="cal-cell empty"></div>';
+  let studiedN = 0, checkedN = 0;
+  for (let d = 1; d <= days; d++) {
+    const ds = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const ok = checkedIn(ds), st = studied(ds);
+    if (ok) checkedN++;
+    if (st) studiedN++;
+    const n = log[ds]?.reviewed || 0;
+    cells += `<div class="cal-cell ${ok ? 'ok' : st ? 'st' : ''} ${ds === today ? 'today' : ''}" title="${ds}${n ? ' · 练了 ' + n + ' 张' : ''}">
+      <span class="d">${d}</span>${ok ? '<span class="mark">🥝</span>' : st ? '<span class="mark dot"></span>' : ''}</div>`;
+  }
+  const isThisMonth = calMonth === today.slice(0, 7);
+  return `<div class="panel" id="calendar">
+    <div class="row" style="justify-content:space-between">
+      <button class="close" data-cal="-1" title="上个月">‹</button>
+      <b>📅 ${y} 年 ${m} 月</b>
+      <button class="close" data-cal="1" title="下个月" ${isThisMonth ? 'disabled style="opacity:.3"' : ''}>›</button>
+    </div>
+    <div class="cal-grid cal-head">${['一', '二', '三', '四', '五', '六', '日'].map((w) => `<div>${w}</div>`).join('')}</div>
+    <div class="cal-grid">${cells}</div>
+    <div class="cal-legend muted small"><span><span class="mark dot"></span> 有学习</span><span>🥝 打卡成功（≥ ${settings.dailyGoal} 张）</span></div>
+    <div class="muted small" style="text-align:center;margin-top:4px">本月学习 ${studiedN} 天 · 打卡 ${checkedN} 天 · 最长连续打卡 ${bestStreak()} 天</div>
+  </div>`;
+}
+function bindCalendar() {
+  $$('[data-cal]').forEach((b) => b.addEventListener('click', () => {
+    const [y, m] = calMonth.split('-').map(Number);
+    const d = new Date(y, m - 1 + Number(b.dataset.cal), 1);
+    calMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    $('#calendar').outerHTML = calendarHtml();
+    bindCalendar();
+  }));
 }
 
 // ---------- 练习目的 ----------
@@ -386,7 +449,7 @@ function renderHome() {
   app.innerHTML = `
     <div class="stats">
       <div class="stat"><b>🔥 ${streak()}</b><span>连续打卡天数</span></div>
-      <div class="stat"><b>${doneToday}</b><span>今天已练</span></div>
+      <div class="stat"><b>${doneToday}<small class="muted" style="font-size:14px"> / ${settings.dailyGoal}</small></b><span>${checkedIn(todayStr()) ? '✅ 今日已打卡' : '今日打卡进度'}</span></div>
       <div class="stat"><b>${mastered}</b><span>已掌握</span></div>
     </div>
     ${tipDate ? `<div class="tip"><div class="t">🗣️ 今日口语小练习 <span class="muted small">（来自 ${esc(tipDate)}）</span></div>${nl(tips[tipDate])}</div>` : ''}
@@ -404,7 +467,10 @@ function renderHome() {
         <div class="name">全部混合</div>
         <div class="count">复习 ${totalDue} · 新卡 ${totalNew}</div>
       </button>
-    </div>`;
+    </div>
+    <h2>打卡日历</h2>
+    ${calendarHtml()}`;
+  bindCalendar();
   $('#goImport')?.addEventListener('click', () => setTab('import'));
   $$('[data-deck]').forEach((b) => b.addEventListener('click', () => openSetup(b.dataset.deck)));
 }
@@ -791,6 +857,7 @@ function renderSettings() {
     </div>
     <div class="panel">
       <h3>📅 每日学习</h3>
+      <label class="field"><span>每日打卡门槛（当天练够这么多张就算打卡成功，复习和新卡都算）</span><input type="number" id="goal" min="1" max="1000" value="${s.dailyGoal}"></label>
       <label class="field"><span>每种卡片每天的新卡上限</span><input type="number" id="npd" min="0" max="500" value="${s.newPerDay}"></label>
       <label class="field"><span>发音</span>${seg('accent', [['en-US', '🇺🇸 美音'], ['en-GB', '🇬🇧 英音']], s.accent)}</label>
     </div>
@@ -813,6 +880,7 @@ function renderSettings() {
   $('#model').value = s.model;
   $('#key').addEventListener('change', (e) => { s.apiKey = e.target.value.trim(); saveSettings(); toast('API key 已保存'); });
   $('#model').addEventListener('change', (e) => { s.model = e.target.value; saveSettings(); });
+  $('#goal').addEventListener('change', (e) => { s.dailyGoal = Math.max(1, Number(e.target.value) || 1); e.target.value = s.dailyGoal; saveSettings(); toast('打卡门槛已更新'); });
   $('#npd').addEventListener('change', (e) => { s.newPerDay = Math.max(0, Number(e.target.value) || 0); saveSettings(); });
   bindSeg(app, (k, v) => { s[k] = v; saveSettings(); if (k === 'accent') speak('Hello! Nice to meet you.'); });
   $$('[data-show]').forEach((cb) => cb.addEventListener('change', () => { s.show[cb.dataset.show] = cb.checked; saveSettings(); }));

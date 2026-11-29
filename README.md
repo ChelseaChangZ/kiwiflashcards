@@ -1,6 +1,6 @@
 # Kiwi Flashcards 🥝
 
-个人英语闪卡 app：上传每天的复习 Excel，按记忆曲线练习词汇、句型和纠错，支持 AI 判分和发音。
+个人英语闪卡 app：上传每天的复习 Excel，按记忆曲线练习词汇、句型和纠错，支持 AI 判分、发音和打卡日历。
 
 在线使用：https://chelseachangz.github.io/kiwiflashcards/
 

@@ -155,3 +155,16 @@ textarea { resize: vertical; min-height: 70px; }
 .empty { text-align: center; padding: 30px 10px; color: var(--muted); }
 .spinner { display: inline-block; width: 16px; height: 16px; border: 3px solid var(--pink-soft); border-top-color: var(--pink); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* 打卡日历 */
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 8px; }
+.cal-head div { text-align: center; font-size: 12px; color: var(--muted); }
+.cal-cell { aspect-ratio: 1; min-width: 0; border-radius: 12px; background: #faf5f9; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; font-size: 13px; }
+.cal-cell.empty { background: none; }
+.cal-cell .d { line-height: 1; }
+.cal-cell.st { background: var(--mint-soft); }
+.cal-cell.ok { background: var(--pink-soft); font-weight: 800; }
+.cal-cell.today { outline: 2px solid var(--pink); outline-offset: -2px; }
+.cal-cell .mark { font-size: 14px; line-height: 1.1; }
+.mark.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); margin-top: 3px; vertical-align: middle; }
+.cal-legend { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
