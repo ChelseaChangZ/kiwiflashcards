@@ -408,16 +408,68 @@ const VERDICT = {
 };
 
 // ---------- 发音 ----------
+// 手机浏览器的几个坑：
+// 1. 语音列表是异步加载的，第一次 getVoices() 常常是空的 → 监听 voiceschanged
+// 2. iOS 上 cancel() 之后马上 speak() 会被吞掉 → 只有正在朗读时才 cancel，并稍等再说
+// 3. 有些安卓的 lang 写成 en_US → 统一格式
+// 4. utterance 没被引用时可能被回收，导致中途没声 → 用全局变量留住
+// 5. iOS 偶尔卡在 paused 状态 → speak 前 resume()
+const hasTTS = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+let voiceList = [];
+function loadVoices() { try { voiceList = speechSynthesis.getVoices() || []; } catch { voiceList = []; } return voiceList; }
+if (hasTTS) {
+  loadVoices();
+  if (speechSynthesis.addEventListener) speechSynthesis.addEventListener('voiceschanged', loadVoices);
+  else speechSynthesis.onvoiceschanged = loadVoices;
+}
+const voiceLang = (v) => String(v.lang || '').replace('_', '-').toLowerCase();
+function pickVoice() {
+  const all = voiceList.length ? voiceList : loadVoices();
+  const en = all.filter((v) => voiceLang(v).startsWith('en'));
+  const want = settings.accent.toLowerCase();
+  const voice = en.find((v) => voiceLang(v) === want && v.localService) || en.find((v) => voiceLang(v) === want)
+    || en.find((v) => v.localService) || en[0] || null;
+  return { voice, total: all.length, en: en.length };
+}
+const NO_SOUND_HINT = '没有声音的话检查一下：iPhone 侧边的静音键、媒体音量（不是铃声音量）；如果是从主屏幕图标打开的，试试直接在 Safari 里打开。';
+const NO_EN_VOICE = '这台设备没有英文语音。iPhone：设置 → 辅助功能 → 朗读内容 → 声音 → 英语，下载一个声音；安卓：设置 → 文字转语音 → 安装英语语音数据。';
+let currentUtterance = null;
 function speak(text) {
-  if (!('speechSynthesis' in window)) return toast('这个浏览器不支持朗读');
-  const clean = String(text).replace(/_+/g, ' blank ').replace(/[（(].*?[)）]/g, '');
-  speechSynthesis.cancel();
+  if (!hasTTS) return toast('这个浏览器不支持朗读，换 Safari 或 Chrome 试试', 3500);
+  const clean = String(text).replace(/_+/g, ' blank ').replace(/[（(].*?[)）]/g, '').trim();
+  if (!clean) return;
+  const { voice, total, en } = pickVoice();
+  if (total > 0 && en === 0) return toast(NO_EN_VOICE, 7000);
   const u = new SpeechSynthesisUtterance(clean);
-  u.lang = settings.accent;
-  const v = speechSynthesis.getVoices().find((x) => x.lang === settings.accent) || speechSynthesis.getVoices().find((x) => x.lang.startsWith('en'));
-  if (v) u.voice = v;
+  if (voice) { u.voice = voice; u.lang = String(voice.lang).replace('_', '-'); } else u.lang = settings.accent;
   u.rate = 0.92;
-  speechSynthesis.speak(u);
+  u.volume = 1;
+  let ok = false;
+  u.onstart = () => { ok = true; };
+  u.onend = () => { ok = true; };
+  u.onerror = (e) => {
+    if (e.error === 'interrupted' || e.error === 'canceled') return;
+    toast('朗读失败（' + (e.error || '未知原因') + '）。' + NO_SOUND_HINT, 6000);
+  };
+  currentUtterance = u;
+  const go = () => {
+    try { speechSynthesis.resume(); } catch { /* ignore */ }
+    speechSynthesis.speak(u);
+    setTimeout(() => { if (!ok && !speechSynthesis.speaking && currentUtterance === u) toast(NO_SOUND_HINT, 6000); }, 2500);
+  };
+  if (speechSynthesis.speaking || speechSynthesis.pending) {
+    speechSynthesis.cancel();
+    setTimeout(go, 120);
+  } else {
+    go(); // 直接在点击里调用，满足 iOS「必须由用户点击触发」的要求
+  }
+}
+function ttsDiagnosis() {
+  if (!hasTTS) return '❌ 这个浏览器不支持朗读';
+  const { voice, total, en } = pickVoice();
+  if (total === 0) return '还没读到语音列表（有些手机要先点一次发音才会加载）';
+  if (en === 0) return '❌ ' + NO_EN_VOICE;
+  return `✅ 找到 ${en} 个英文声音，正在用：${voice.name}（${voice.lang}）`;
 }
 const spk = (text) => text ? `<button class="speak" data-speak="${esc(text)}" title="朗读">🔊</button>` : '';
 document.addEventListener('click', (e) => {
@@ -864,6 +916,7 @@ function renderSettings() {
       <label class="field"><span>每日打卡门槛（当天练够这么多张就算打卡成功，复习和新卡都算）</span><input type="number" id="goal" min="1" max="1000" value="${s.dailyGoal}"></label>
       <label class="field"><span>每种卡片每天的新卡上限</span><input type="number" id="npd" min="0" max="500" value="${s.newPerDay}"></label>
       <label class="field"><span>发音</span>${seg('accent', [['en-US', '🇺🇸 美音'], ['en-GB', '🇬🇧 英音']], s.accent)}</label>
+      <div class="row"><button class="btn ghost small" id="ttsTest">🔊 测试发音</button><span id="ttsOut" class="muted small"></span></div>
     </div>
     <div class="panel">
       <h3>🃏 卡片背面显示</h3>
@@ -902,7 +955,12 @@ function renderSettings() {
   $('#model').addEventListener('change', (e) => { s.model = e.target.value; saveSettings(); });
   $('#goal').addEventListener('change', (e) => { s.dailyGoal = Math.max(1, Number(e.target.value) || 1); e.target.value = s.dailyGoal; saveSettings(); toast('打卡门槛已更新'); });
   $('#npd').addEventListener('change', (e) => { s.newPerDay = Math.max(0, Number(e.target.value) || 0); saveSettings(); });
-  bindSeg(app, (k, v) => { s[k] = v; saveSettings(); if (k === 'accent') speak('Hello! Nice to meet you.'); });
+  bindSeg(app, (k, v) => { s[k] = v; saveSettings(); if (k === 'accent') { speak('Hello! Nice to meet you.'); $('#ttsOut').textContent = ttsDiagnosis(); } });
+  $('#ttsTest').addEventListener('click', () => {
+    speak('Hello! Nice to meet you.');
+    $('#ttsOut').textContent = ttsDiagnosis();
+    setTimeout(() => { $('#ttsOut') && ($('#ttsOut').textContent = ttsDiagnosis()); }, 800);
+  });
   $$('[data-show]').forEach((cb) => cb.addEventListener('change', () => { s.show[cb.dataset.show] = cb.checked; saveSettings(); }));
   $('#testKey').addEventListener('click', async () => {
     s.apiKey = $('#key').value.trim(); saveSettings();
@@ -1183,6 +1241,5 @@ function closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHT
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- 启动 ----------
-if ('speechSynthesis' in window) speechSynthesis.getVoices();
 setTab('home');
 pullOnOpen({ force: true });
