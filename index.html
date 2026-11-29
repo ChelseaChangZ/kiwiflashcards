@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kiwi Flashcards</title>
+<meta name="theme-color" content="#ffb3c7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kiwi卡片">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">🥝 Kiwi Flashcards</div>
+</header>
+<main id="app"></main>
+<nav class="tabbar" id="tabbar">
+  <button data-tab="home" class="active"><span>🏠</span>首页</button>
+  <button data-tab="cards"><span>🗂️</span>卡片</button>
+  <button data-tab="import"><span>📥</span>导入</button>
+  <button data-tab="settings"><span>⚙️</span>设置</button>
+</nav>
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
