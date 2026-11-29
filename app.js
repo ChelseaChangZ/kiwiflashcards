@@ -555,6 +555,7 @@ function renderDone() {
     <button class="btn" id="backHome">回到首页</button></div>`;
   $('#backHome').addEventListener('click', endSession);
   confetti();
+  syncSoon();
 }
 
 function confetti() {
@@ -653,7 +654,7 @@ function renderCard(card, dir) {
       <button class="btn mint" data-grade="2">😊 记得</button>
     </div>`;
 
-  $('#quit').addEventListener('click', () => { if (confirmQuit()) endSession(); });
+  $('#quit').addEventListener('click', () => { if (confirmQuit()) { if (session.done > 0) syncSoon(); endSession(); } });
   const showBack = (hint) => {
     $('#back').hidden = false;
     $('#actions').hidden = true;
@@ -792,10 +793,10 @@ function editCard(id) {
     $$('[data-f]').forEach((t) => { c.fields[t.dataset.f] = t.value.trim(); });
     c.group = $('#eg').value.trim();
     if ($('#ep')) c.purpose = $('#ep').value;
-    saveCards(); closeModal(); renderCards(); toast('已保存');
+    saveCards(); closeModal(); renderCards(); toast('已保存'); syncSoon();
   });
   $('#reset').addEventListener('click', () => { if (confirm('把这张卡片恢复成新卡吗？')) { c.srs = newSrs(); saveCards(); closeModal(); renderCards(); } });
-  $('#del').addEventListener('click', () => { if (confirm('确定删除这张卡片吗？')) { delete cards[id]; saveCards(); closeModal(); renderCards(); } });
+  $('#del').addEventListener('click', () => { if (confirm('确定删除这张卡片吗？')) { delete cards[id]; saveCards(); closeModal(); renderCards(); syncSoon(); } });
 }
 
 // ---------- 导入页 ----------
@@ -831,6 +832,7 @@ function renderImport() {
       }
     }
     $('#importResult').innerHTML = out.join('') + `<button class="btn mint" id="goHome">去练习 →</button>`;
+    syncSoon();
     $('#goHome').addEventListener('click', () => setTab('home'));
     e.target.value = '';
   });
@@ -866,6 +868,21 @@ function renderSettings() {
       ${showOpts.map(([k, l]) => `<label class="check"><input type="checkbox" data-show="${k}" ${s.show[k] ? 'checked' : ''}> ${l}</label>`).join('')}
     </div>
     <div class="panel">
+      <h3>☁️ GitHub 同步</h3>
+      <p class="muted small">把备份和打卡摘要存到你的私有 GitHub 仓库。换设备时可以从云端恢复。token 只保存在这个浏览器里，不会被同步，也不会进备份。</p>
+      <div class="row">
+        <label class="field grow" style="margin:4px 0"><span>GitHub 用户名</span><input type="text" id="ghOwner" value="${esc(gh.owner)}" autocapitalize="off"></label>
+        <label class="field grow" style="margin:4px 0"><span>数据仓库名</span><input type="text" id="ghRepo" value="${esc(gh.repo)}" autocapitalize="off"></label>
+      </div>
+      <label class="field"><span>GitHub token（只对数据仓库有读写权限的那一把）</span><input type="password" id="ghToken" value="${esc(gh.token)}" placeholder="github_pat_…" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" id="ghAuto" ${gh.auto ? 'checked' : ''}> 每次练完、导入或编辑卡片后自动同步</label>
+      <div class="row" style="margin-top:8px">
+        <button class="btn small mint" id="ghUp">立即同步</button>
+        <button class="btn ghost small" id="ghDown">从云端恢复</button>
+        <span id="ghOut" class="muted small">${syncState.at ? '上次同步：' + new Date(syncState.at).toLocaleString('zh-CN', { hour12: false }) : '还没同步过'}</span>
+      </div>
+    </div>
+    <div class="panel">
       <h3>💾 备份</h3>
       <p class="muted small">数据只存在这个浏览器里。换设备或清理浏览器前，记得先导出备份。备份里不包含 API key。</p>
       <div class="row">
@@ -892,9 +909,35 @@ function renderSettings() {
       $('#testOut').textContent = r.verdict === 'correct' || r.verdict === 'acceptable' ? '✅ 可以用！' : '✅ 连上了';
     } catch (e) { $('#testOut').textContent = '❌ ' + (e.message === 'NO_KEY' ? '先填 key' : e.message); }
   });
+  const ghSave = () => { gh.owner = $('#ghOwner').value.trim(); gh.repo = $('#ghRepo').value.trim(); gh.token = $('#ghToken').value.trim(); gh.auto = $('#ghAuto').checked; saveGh(); };
+  ['#ghOwner', '#ghRepo', '#ghToken', '#ghAuto'].forEach((sel) => $(sel).addEventListener('change', ghSave));
+  const ghOut = (html) => { $('#ghOut').innerHTML = html; };
+  $('#ghUp').addEventListener('click', async () => {
+    ghSave();
+    ghOut('<span class="spinner"></span> 同步中…');
+    try {
+      let r = await syncUp();
+      if (r === 'conflict') {
+        const msg = Object.keys(cards).length === 0
+          ? '这台设备上还没有卡片，但云端已经有数据了。\n\n建议点「取消」，再点「从云端恢复」。\n确定要用空数据覆盖云端吗？'
+          : '云端有另一台设备更新过的数据。\n\n点「确定」用这台设备的数据覆盖云端；点「取消」不同步（可以改用「从云端恢复」）。';
+        if (confirm(msg)) r = await syncUp({ force: true });
+      }
+      ghOut(r === 'ok' ? '✅ 上次同步：' + new Date(syncState.at).toLocaleString('zh-CN', { hour12: false }) : '没有同步');
+    } catch (e) { ghOut('❌ ' + esc(e.message)); }
+  });
+  $('#ghDown').addEventListener('click', async () => {
+    ghSave();
+    if (!confirm('从云端恢复会用云端的备份替换这台设备上的卡片和学习记录，确定吗？')) return;
+    ghOut('<span class="spinner"></span> 下载中…');
+    try {
+      const d = await syncDown();
+      toast(`已从云端恢复 ${Object.keys(d.cards).length} 张卡片`);
+      renderSettings();
+    } catch (e) { ghOut('❌ ' + esc(e.message)); }
+  });
   $('#exp').addEventListener('click', () => {
-    const { apiKey, ...rest } = settings;
-    const blob = new Blob([JSON.stringify({ app: 'kiwiflashcards', version: 1, exported: new Date().toISOString(), cards, settings: rest, log, tips }, null, 1)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(makeBackup(), null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `kiwi-flashcards-备份-${todayStr()}.json`;
@@ -908,9 +951,7 @@ function renderSettings() {
       const d = JSON.parse(await f.text());
       if (d.app !== 'kiwiflashcards' || !d.cards) throw new Error('不是 Kiwi Flashcards 的备份文件');
       if (!confirm(`导入后会用备份（${Object.keys(d.cards).length} 张卡片）替换现在的数据，确定吗？`)) return;
-      cards = d.cards; log = d.log || {}; tips = d.tips || {};
-      settings = deepMerge(deepMerge(structuredClone(DEFAULT_SETTINGS), d.settings || {}), { apiKey: settings.apiKey });
-      saveCards(); saveLog(); saveTips(); saveSettings();
+      applyBackup(d);
       toast('备份已导入'); renderSettings();
     } catch (err) { toast('导入失败：' + err.message, 3500); }
     e.target.value = '';
@@ -921,6 +962,158 @@ function renderSettings() {
     saveCards(); saveLog(); saveTips();
     toast('已清空'); renderSettings();
   });
+}
+
+// ---------- 备份 ----------
+// 备份里永远不包含 Claude API key 和 GitHub token
+function makeBackup() {
+  const { apiKey, ...rest } = settings;
+  return { app: 'kiwiflashcards', version: 1, exported: new Date().toISOString(), cards, settings: rest, log, tips };
+}
+function applyBackup(d) {
+  if (d.app !== 'kiwiflashcards' || !d.cards) throw new Error('不是 Kiwi Flashcards 的备份文件');
+  cards = d.cards; log = d.log || {}; tips = d.tips || {};
+  settings = deepMerge(deepMerge(structuredClone(DEFAULT_SETTINGS), d.settings || {}), { apiKey: settings.apiKey });
+  saveCards(); saveLog(); saveTips(); saveSettings();
+}
+
+// ---------- GitHub 云端同步 ----------
+// 把 backup.json（完整备份）和 status.json（打卡摘要，给 Muse 读）写进一个私有仓库。
+// token 单独存在 fc_gh 里，不进备份，也不会被同步上去。
+const GH_API = 'https://api.github.com';
+let gh = Object.assign({ owner: 'ChelseaChangZ', repo: 'kiwiflashcards-data', token: '', auto: true }, store.get('fc_gh', {}));
+let syncState = store.get('fc_sync', { at: 0 });
+const saveGh = () => store.set('fc_gh', gh);
+const saveSync = () => store.set('fc_sync', syncState);
+const deviceId = store.get('fc_device', null) || (() => { const id = Math.random().toString(36).slice(2, 10); store.set('fc_device', id); return id; })();
+
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function b64decode(b64) {
+  const bin = atob(String(b64).replace(/\s/g, ''));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+async function ghFetch(path, opts = {}) {
+  const url = `${GH_API}/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/contents/${path}`;
+  const res = await fetch(url, {
+    ...opts,
+    cache: 'no-store',
+    headers: {
+      Authorization: 'Bearer ' + gh.token,
+      Accept: opts.raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+    },
+  });
+  if (res.status === 404 && !opts.body) return null;
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('GitHub token 不对或已过期');
+    if (res.status === 403) throw new Error('token 没有这个仓库的权限（需要 Contents 读写）');
+    if (res.status === 404) throw new Error('找不到这个仓库，检查一下仓库名和 token 的仓库范围');
+    throw new Error('GitHub 返回错误 ' + res.status);
+  }
+  return opts.raw ? res.text() : res.json();
+}
+async function ghPut(path, text, sha, message) {
+  return ghFetch(path, { method: 'PUT', body: JSON.stringify({ message, content: b64encode(text), ...(sha ? { sha } : {}) }) });
+}
+
+function countDue(untilMs) {
+  const out = {};
+  let total = 0;
+  for (const t of Object.keys(TYPES)) {
+    const list = Object.values(cards).filter((c) => c.type === t);
+    const review = list.filter((c) => c.srs.state !== 'new' && c.srs.due < untilMs).length;
+    const fresh = Math.min(list.filter((c) => c.srs.state === 'new').length, settings.newPerDay);
+    out[t] = { review, new: fresh };
+    total += review + fresh;
+  }
+  out.total = total;
+  return out;
+}
+function statusSummary() {
+  const now = new Date();
+  const day = (offset) => { const d = new Date(); d.setDate(d.getDate() + offset); return todayStr(d); };
+  const dayInfo = (ds) => ({ date: ds, reviewed: log[ds]?.reviewed || 0, goal: goalFor(ds), checkedIn: checkedIn(ds) });
+  const recent = [];
+  for (let i = 29; i >= 0; i--) { const ds = day(-i); recent.push({ date: ds, reviewed: log[ds]?.reviewed || 0, checkedIn: checkedIn(ds) }); }
+  const tipDates = Object.keys(tips).sort();
+  const lastTip = tipDates[tipDates.length - 1];
+  return {
+    app: 'kiwiflashcards',
+    note: 'Kiwi 的打卡摘要。日期是 Kiwi 本地时区。dueByEndOfTomorrow = 到明天结束前要复习的卡片（新卡按每日上限计）。',
+    updatedAt: now.toISOString(),
+    updatedAtMs: now.getTime(),
+    deviceId,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    dailyGoal: settings.dailyGoal,
+    streak: streak(),
+    bestStreak: bestStreak(),
+    today: dayInfo(day(0)),
+    yesterday: dayInfo(day(-1)),
+    dueByEndOfToday: countDue(dayStart(1)),
+    dueByEndOfTomorrow: countDue(dayStart(2)),
+    totalCards: Object.fromEntries(Object.keys(TYPES).map((t) => [t, Object.values(cards).filter((c) => c.type === t).length])),
+    mastered: Object.values(cards).filter((c) => c.srs.state === 'review' && c.srs.interval >= 21).length,
+    last30Days: recent,
+    latestSpeakingPractice: lastTip ? { date: lastTip, text: tips[lastTip] } : null,
+  };
+}
+
+let syncing = false;
+// force = 不检查冲突，直接用本机数据覆盖云端
+async function syncUp({ force = false, quiet = false } = {}) {
+  if (!gh.token) throw new Error('还没有填 GitHub token');
+  if (syncing) return 'busy';
+  syncing = true;
+  try {
+    const statusFile = await ghFetch('status.json');
+    if (statusFile && !force) {
+      let meta = {};
+      try { meta = JSON.parse(b64decode(statusFile.content)); } catch { /* 读不了就当没有 */ }
+      const otherDeviceNewer = meta.deviceId && meta.deviceId !== deviceId && (meta.updatedAtMs || 0) > (syncState.at || 0);
+      const localEmpty = Object.keys(cards).length === 0;
+      if (otherDeviceNewer || localEmpty) return 'conflict';
+    }
+    const backupFile = await ghFetch('backup.json');
+    const stamp = new Date().toLocaleString('zh-CN', { hour12: false });
+    await ghPut('backup.json', JSON.stringify(makeBackup(), null, 1), backupFile?.sha, `sync backup ${stamp}`);
+    const summary = statusSummary();
+    await ghPut('status.json', JSON.stringify(summary, null, 2), statusFile?.sha, `sync status ${stamp}`);
+    syncState.at = summary.updatedAtMs;
+    saveSync();
+    if (!quiet) toast('☁️ 已同步到 GitHub');
+    return 'ok';
+  } finally {
+    syncing = false;
+  }
+}
+async function syncDown() {
+  if (!gh.token) throw new Error('还没有填 GitHub token');
+  const text = await ghFetch('backup.json', { raw: true });
+  if (!text) throw new Error('云端还没有备份');
+  const d = JSON.parse(text);
+  applyBackup(d);
+  syncState.at = Date.now();
+  saveSync();
+  return d;
+}
+// 练完、导入、编辑后自动同步（静默；冲突时提醒一次）
+let syncTimer = null;
+function syncSoon() {
+  if (!gh.token || !gh.auto) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(async () => {
+    try {
+      const r = await syncUp({ quiet: true });
+      if (r === 'ok') toast('☁️ 已自动同步', 1500);
+      if (r === 'conflict') toast('☁️ 云端有其他设备的新数据，去「设置 → GitHub 同步」选择保留哪一份', 4500);
+    } catch (e) { toast('☁️ 同步失败：' + e.message, 3500); }
+  }, 1200);
 }
 
 // ---------- 弹窗 ----------

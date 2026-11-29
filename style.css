@@ -168,3 +168,5 @@ textarea { resize: vertical; min-height: 70px; }
 .cal-cell .mark { font-size: 14px; line-height: 1.1; }
 .mark.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); margin-top: 3px; vertical-align: middle; }
 .cal-legend { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+
+.row > .field.grow { flex: 1 1 140px; min-width: 0; }

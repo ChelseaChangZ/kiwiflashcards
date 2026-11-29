@@ -19,5 +19,12 @@
 ## 数据
 所有卡片和学习记录都只保存在当前浏览器的 localStorage 里，不会上传到这个仓库。换设备时请用「设置 → 导出备份 / 导入备份」。
 
+## GitHub 同步（可选）
+在「设置 → GitHub 同步」里填一把只对私有数据仓库（默认 `kiwiflashcards-data`）有 Contents 读写权限的 fine-grained token。app 会写入两个文件：
+- `backup.json`：完整备份，可在新设备上「从云端恢复」
+- `status.json`：打卡摘要（连续打卡、今天/昨天练了多少、到明天要复习多少张），方便别的工具读取
+
+token 和 Claude API key 都只保存在浏览器里，不会进备份，也不会被同步。
+
 ## 技术
 纯静态网页（`index.html` + `app.js` + `style.css`），不需要构建。Excel 解析使用 SheetJS（`vendor/xlsx.full.min.js`，Apache-2.0）。
