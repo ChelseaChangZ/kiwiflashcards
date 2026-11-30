@@ -11,8 +11,16 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const nl = (s) => esc(s).replace(/\n/g, '<br>');
 const MIN = 60 * 1000;
 const DAY = 24 * 60 * MIN;
-const todayStr = (d = new Date()) => d.toLocaleDateString('sv-SE'); // YYYY-MM-DD 本地日期
-const dayStart = (addDays = 0) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + addDays); return d.getTime(); };
+// 「一天」从当地时间凌晨 4 点开始：凌晨 0–4 点熬夜练的，算前一天
+const DAY_START_HOUR = 4;
+const todayStr = (d = new Date()) => new Date(d.getTime() - DAY_START_HOUR * 3600 * 1000).toLocaleDateString('sv-SE'); // YYYY-MM-DD
+// 今天（按 4 点分界）开始的时间 + addDays 天，比如 dayStart(1) = 明天凌晨 4 点
+const dayStart = (addDays = 0) => {
+  const d = new Date(Date.now() - DAY_START_HOUR * 3600 * 1000);
+  d.setHours(DAY_START_HOUR, 0, 0, 0);
+  d.setDate(d.getDate() + addDays);
+  return d.getTime();
+};
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 const store = {
@@ -127,13 +135,16 @@ function newLeftToday(type) {
   return Math.max(0, settings.newPerDay - used);
 }
 
+// 学习中的卡片提前 20 分钟就可以练；已经进入复习期的卡片要到点才出现
+function isDue(c, now = Date.now()) { return c.srs.due <= now + (c.srs.state === "learning" ? 20 * MIN : 0); }
+
 function deckCounts(type) {
   const now = Date.now();
   let due = 0, fresh = 0;
   for (const c of Object.values(cards)) {
     if (c.type !== type) continue;
     if (c.srs.state === 'new') fresh++;
-    else if (c.srs.due <= now + 20 * MIN) due++;
+    else if (isDue(c, now)) due++;
   }
   return { due, fresh: Math.min(fresh, newLeftToday(type)), totalNew: fresh };
 }
@@ -141,7 +152,7 @@ function deckCounts(type) {
 function buildQueue(types) {
   const now = Date.now();
   const all = Object.values(cards);
-  let due = all.filter((c) => types.includes(c.type) && c.srs.state !== 'new' && c.srs.due <= now + 20 * MIN);
+  let due = all.filter((c) => types.includes(c.type) && c.srs.state !== 'new' && isDue(c, now));
   shuffle(due);
   let fresh = [];
   for (const t of types) {
@@ -824,7 +835,7 @@ let cardFilter = { type: 'all', q: '' };
 function dueText(c) {
   if (c.srs.state === 'new') return '新卡';
   const d = Math.round((c.srs.due - dayStart(0)) / DAY);
-  if (c.srs.due <= Date.now() + 20 * MIN) return '待复习';
+  if (isDue(c)) return '待复习';
   return d <= 0 ? '今天稍后' : `${d} 天后复习`;
 }
 
@@ -939,7 +950,7 @@ function renderSettings() {
     </div>
     <div class="panel">
       <h3>📅 每日学习</h3>
-      <label class="field"><span>每日打卡门槛（当天复习够这么多张不同的卡片就算打卡成功；复习卡和新卡都算，同一张卡练几次都只算 1 张）</span><input type="number" id="goal" min="1" max="1000" value="${s.dailyGoal}"></label>
+      <label class="field"><span>每日打卡门槛（当天复习够这么多张不同的卡片就算打卡成功；复习卡和新卡都算，同一张卡练几次都只算 1 张。每天从凌晨 4 点开始算）</span><input type="number" id="goal" min="1" max="1000" value="${s.dailyGoal}"></label>
       <label class="field"><span>每种卡片每天的新卡上限</span><input type="number" id="npd" min="0" max="500" value="${s.newPerDay}"></label>
       <label class="field"><span>发音</span>${seg('accent', [['en-US', '🇺🇸 美音'], ['en-GB', '🇬🇧 英音']], s.accent)}</label>
       <div class="row"><button class="btn ghost small" id="ttsTest">🔊 测试发音</button><span id="ttsOut" class="muted small"></span></div>
@@ -1139,11 +1150,12 @@ function statusSummary() {
   const lastTip = tipDates[tipDates.length - 1];
   return {
     app: 'kiwiflashcards',
-    note: 'Kiwi 的打卡摘要。日期是 Kiwi 本地时区。dueByEndOfTomorrow = 到明天结束前要复习的卡片（新卡按每日上限计）。',
+    note: 'Kiwi 的打卡摘要。日期是 Kiwi 本地时区，每天从凌晨 4 点算起（0–4 点算前一天）。dueByEndOfTomorrow = 到明天结束前要复习的卡片（新卡按每日上限计）。',
     updatedAt: now.toISOString(),
     updatedAtMs: now.getTime(),
     deviceId,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    dayStartsAtHour: DAY_START_HOUR,
     dailyGoal: settings.dailyGoal,
     streak: streak(),
     bestStreak: bestStreak(),
