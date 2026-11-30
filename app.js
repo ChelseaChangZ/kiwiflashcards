@@ -111,7 +111,11 @@ function schedule(card, grade) {
   // 当天统计
   const t = todayStr();
   log[t] = log[t] || { reviewed: 0, newByType: {} };
-  log[t].reviewed++;
+  // 打卡只算「今天复习过的不同卡片」：同一张卡当天再练几次也只算 1 张
+  log[t].ids = log[t].ids || [];
+  if (!log[t].ids.includes(card.id)) log[t].ids.push(card.id);
+  log[t].reviewed = log[t].ids.length;
+  log[t].answers = (log[t].answers || 0) + 1; // 当天一共答了几次（含重复），只做记录
   log[t].goal = settings.dailyGoal;
   if (wasNew) log[t].newByType[card.type] = (log[t].newByType[card.type] || 0) + 1;
   saveLog();
@@ -147,6 +151,28 @@ function buildQueue(types) {
   }
   if (types.length > 1) shuffle(fresh);
   return [...due, ...fresh].map((c) => c.id);
+}
+
+// 旧版本把每次作答都算进了打卡数。这里修正：
+// 今天 → 按卡片的「最后复习时间」数出今天复习过的不同卡片；以前的日子 → 不超过当时的卡片总数。
+function fixLog() {
+  const t = todayStr();
+  const total = Object.keys(cards).length;
+  let changed = false;
+  for (const [day, e] of Object.entries(log)) {
+    if (!e || e.ids) continue;
+    if (day === t) {
+      const start = dayStart(0);
+      e.ids = Object.values(cards).filter((c) => (c.srs.last || 0) >= start).map((c) => c.id);
+      e.answers = e.reviewed;
+      e.reviewed = e.ids.length;
+    } else if (total && e.reviewed > total) {
+      e.answers = e.reviewed;
+      e.reviewed = total;
+    } else continue;
+    changed = true;
+  }
+  if (changed) store.set('fc_log', log);
 }
 
 // ---------- 打卡 ----------
@@ -913,7 +939,7 @@ function renderSettings() {
     </div>
     <div class="panel">
       <h3>📅 每日学习</h3>
-      <label class="field"><span>每日打卡门槛（当天练够这么多张就算打卡成功，复习和新卡都算）</span><input type="number" id="goal" min="1" max="1000" value="${s.dailyGoal}"></label>
+      <label class="field"><span>每日打卡门槛（当天复习够这么多张不同的卡片就算打卡成功；复习卡和新卡都算，同一张卡练几次都只算 1 张）</span><input type="number" id="goal" min="1" max="1000" value="${s.dailyGoal}"></label>
       <label class="field"><span>每种卡片每天的新卡上限</span><input type="number" id="npd" min="0" max="500" value="${s.newPerDay}"></label>
       <label class="field"><span>发音</span>${seg('accent', [['en-US', '🇺🇸 美音'], ['en-GB', '🇬🇧 英音']], s.accent)}</label>
       <div class="row"><button class="btn ghost small" id="ttsTest">🔊 测试发音</button><span id="ttsOut" class="muted small"></span></div>
@@ -1039,6 +1065,7 @@ function applyBackup(d) {
   if (d.app !== 'kiwiflashcards' || !d.cards) throw new Error('不是 Kiwi Flashcards 的备份文件');
   cards = d.cards; log = d.log || {}; tips = d.tips || {};
   settings = deepMerge(deepMerge(structuredClone(DEFAULT_SETTINGS), d.settings || {}), { apiKey: settings.apiKey });
+  fixLog();
   markDirty.off = true;
   saveCards(); saveLog(); saveTips(); saveSettings();
   markDirty.off = false;
@@ -1241,5 +1268,6 @@ function closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHT
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 
 // ---------- 启动 ----------
+fixLog();
 setTab('home');
 pullOnOpen({ force: true });
