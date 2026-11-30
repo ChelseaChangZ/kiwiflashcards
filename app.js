@@ -307,7 +307,7 @@ function findSheet(wb, name) {
 
 function importWorkbook(wb, fileName) {
   const date = (fileName.match(/\d{4}-\d{2}-\d{2}/) || [todayStr()])[0];
-  const result = { date, added: { vocab: 0, pattern: 0, review: 0 }, updated: { vocab: 0, pattern: 0, review: 0 }, tip: '', missing: [] };
+  const result = { date, added: { vocab: 0, pattern: 0, review: 0 }, updated: { vocab: 0, pattern: 0, review: 0 }, same: { vocab: 0, pattern: 0, review: 0 }, tip: '', tipSame: false, missing: [] };
   let order = Object.keys(cards).length;
 
   for (const type of Object.keys(TYPES)) {
@@ -336,6 +336,8 @@ function importWorkbook(wb, fileName) {
       if (!key) continue;
       const id = type + ':' + key.toLowerCase().replace(/\s+/g, ' ');
       if (cards[id]) {
+        // 已经有这张卡：内容一样就跳过，不一样就更新内容（复习进度不动）
+        if (JSON.stringify(cards[id].fields) === JSON.stringify(fields) && cards[id].group === group) { result.same[type]++; continue; }
         cards[id].fields = fields;
         cards[id].group = group;
         result.updated[type]++;
@@ -347,7 +349,11 @@ function importWorkbook(wb, fileName) {
   }
   // 同一天可能有多个文件（…-2026-11-29.xlsx、…-2026-11-29-2.xlsx），口语小练习按文件分别保存
   const tipKey = (fileName.match(/\d{4}-\d{2}-\d{2}(-[^.\s]+)?/) || [date])[0];
-  if (result.tip) { tips[tipKey] = result.tip; saveTips(); }
+  if (result.tip) {
+    result.tipSame = Object.values(tips).includes(result.tip);
+    tips[tipKey] = result.tip;
+    saveTips();
+  }
   saveCards();
   return result;
 }
@@ -925,8 +931,9 @@ function renderImport() {
         const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
         const r = importWorkbook(wb, file.name);
         out.push(`<div class="feedback good" style="margin-bottom:8px"><b>✅ ${esc(file.name)}</b><br>
-          ${Object.entries(TYPES).map(([t, v]) => `${v.emoji} ${v.name}：新增 ${r.added[t]}，更新 ${r.updated[t]}`).join('<br>')}
-          ${r.tip ? '<br>🗣️ 已保存口语小练习' : ''}
+          ${Object.entries(TYPES).map(([t, v]) => `${v.emoji} ${v.name}：新增 ${r.added[t]}，更新 ${r.updated[t]}${r.same[t] ? `，已存在 ${r.same[t]}` : ''}`).join('<br>')}
+          ${r.tip ? (r.tipSame ? '<br>🗣️ 口语小练习之前已经有了，没有重复添加' : '<br>🗣️ 已保存口语小练习') : ''}
+          ${Object.values(r.added).every((n) => n === 0) && Object.values(r.updated).every((n) => n === 0) && Object.values(r.same).some((n) => n > 0) ? '<br>♻️ 这个文件之前已经导入过了，没有产生重复卡片' : ''}
           ${r.missing.length ? `<br>⚠️ 没找到：${esc(r.missing.join('、'))}` : ''}</div>`);
       } catch (err) {
         out.push(`<div class="feedback bad"><b>❌ ${esc(file.name)}</b> 读取失败：${esc(err.message)}</div>`);
