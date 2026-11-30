@@ -72,6 +72,7 @@ let cards = store.get('fc_cards', {});
 let settings = deepMerge(structuredClone(DEFAULT_SETTINGS), store.get('fc_settings', {}));
 let log = store.get('fc_log', {});
 let tips = store.get('fc_tips', {});
+let imports = store.get('fc_imports', []); // 上传记录
 
 function deepMerge(a, b) {
   for (const k in b) {
@@ -86,6 +87,7 @@ const saveLog = () => { store.set('fc_log', log); markDirty(); };
 // 本机有没有还没同步到云端的改动
 function markDirty() { if (typeof syncState !== 'undefined' && !markDirty.off) { syncState.dirty = true; saveSync(); } }
 const saveTips = () => store.set('fc_tips', tips);
+const saveImports = () => store.set('fc_imports', imports);
 
 function toast(msg, ms = 2200) {
   const t = $('#toast');
@@ -862,6 +864,7 @@ function renderCards() {
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.order - b.order);
   app.innerHTML = `
     <h2>🗂️ 我的卡片 <span class="muted">(${Object.keys(cards).length})</span></h2>
+    <p class="muted small" style="margin-top:-6px">${Object.entries(TYPES).map(([t, v]) => `${v.emoji} ${v.name} ${Object.values(cards).filter((c) => c.type === t).length}`).join(' · ')} · <a href="#" id="toHistory">按日期查看 / 上传记录</a></p>
     <div class="row" style="margin-bottom:10px">
       <input type="search" id="q" class="grow" placeholder="搜索…" value="${esc(cardFilter.q)}" style="flex:1;min-width:140px">
       <select id="ft" style="width:auto">
@@ -876,6 +879,7 @@ function renderCards() {
         <div class="z">${esc(sub)}</div><div class="m">${esc(c.group)} · ${dueText(c)}${c.purpose !== 'auto' ? ' · ' + PURPOSE_NAME[c.purpose] : ''}</div></div>`;
     }).join('') : '<div class="empty">没有找到卡片</div>'}</div>`;
   $('#q').addEventListener('input', (e) => { cardFilter.q = e.target.value; clearTimeout(renderCards._t); renderCards._t = setTimeout(() => { renderCards(); const q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 250); });
+  $('#toHistory').addEventListener('click', (e) => { e.preventDefault(); setTab('import'); setTimeout(() => $('#history')?.scrollIntoView({ behavior: 'smooth' }), 50); });
   $('#ft').addEventListener('change', (e) => { cardFilter.type = e.target.value; renderCards(); });
   $$('.card-item').forEach((el) => el.addEventListener('click', () => editCard(el.dataset.id)));
 }
@@ -920,7 +924,8 @@ function renderImport() {
       <input type="file" id="file" accept=".xlsx,.xls" multiple hidden>
       <div class="row"><button class="btn" id="pick">选择 Excel 文件</button><button class="btn ghost" id="tpl">下载空白模板</button></div>
       <div id="importResult" style="margin-top:12px"></div>
-    </div>`;
+    </div>
+    ${historyHtml()}`;
   $('#pick').addEventListener('click', () => $('#file').click());
   $('#tpl').addEventListener('click', () => { if (!window.XLSX) return toast('Excel 组件还没加载好，检查一下网络'); downloadTemplate(); });
   $('#file').addEventListener('change', async (e) => {
@@ -930,6 +935,9 @@ function renderImport() {
       try {
         const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
         const r = importWorkbook(wb, file.name);
+        imports.unshift({ name: file.name, at: Date.now(), date: r.date, added: r.added, updated: r.updated, same: r.same, tip: !!r.tip });
+        imports = imports.slice(0, 200);
+        saveImports();
         out.push(`<div class="feedback good" style="margin-bottom:8px"><b>✅ ${esc(file.name)}</b><br>
           ${Object.entries(TYPES).map(([t, v]) => `${v.emoji} ${v.name}：新增 ${r.added[t]}，更新 ${r.updated[t]}${r.same[t] ? `，已存在 ${r.same[t]}` : ''}`).join('<br>')}
           ${r.tip ? (r.tipSame ? '<br>🗣️ 口语小练习之前已经有了，没有重复添加' : '<br>🗣️ 已保存口语小练习') : ''}
@@ -941,10 +949,39 @@ function renderImport() {
     }
     $('#importResult').querySelector('#goHome')?.remove();
     $('#importResult').insertAdjacentHTML('beforeend', out.join('') + `<button class="btn mint" id="goHome">去练习 →</button>`);
+    $('#history').outerHTML = historyHtml();
     syncSoon();
     $('#goHome').addEventListener('click', () => setTab('home'));
     e.target.value = '';
   });
+}
+
+// 上传记录 + 按学习日期统计（统计直接从卡片算，所以一定和卡片总数对得上）
+function historyHtml() {
+  const sum = (o) => Object.values(o || {}).reduce((a, n) => a + n, 0);
+  const byDate = {};
+  for (const c of Object.values(cards)) {
+    const d = (byDate[c.date] = byDate[c.date] || { vocab: 0, pattern: 0, review: 0 });
+    d[c.type]++;
+  }
+  const dates = Object.keys(byDate).sort().reverse();
+  const fmt = (ms) => new Date(ms).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `<div id="history">
+    <div class="panel">
+      <h3>📊 卡片统计 <span class="muted small">共 ${Object.keys(cards).length} 张</span></h3>
+      ${dates.length ? dates.map((d) => `<div class="row" style="justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--line)">
+        <b>${esc(d)}</b><span class="small">${Object.entries(TYPES).map(([t, v]) => `${v.emoji} ${byDate[d][t]}`).join(' · ')} = ${sum(byDate[d])} 张</span></div>`).join('')
+        : '<p class="muted small">还没有卡片</p>'}
+      <p class="muted small">同一天上传的多个文件会算在同一个日期下；不同文件里相同的词条只算一张。</p>
+    </div>
+    <div class="panel">
+      <h3>📜 上传记录</h3>
+      ${imports.length ? imports.slice(0, 50).map((r) => `<div style="padding:6px 0;border-bottom:1px dashed var(--line)">
+        <div class="row" style="justify-content:space-between"><b class="small" style="word-break:break-all">${esc(r.name)}</b><span class="muted small">${fmt(r.at)}</span></div>
+        <div class="small">新增 ${sum(r.added)} · 更新 ${sum(r.updated)} · 已存在 ${sum(r.same)}${r.tip ? ' · 🗣️ 口语小练习' : ''}</div></div>`).join('')
+        : '<p class="muted small">这个功能加上之后的上传才会有记录。之前导入的卡片可以看上面的「卡片统计」。</p>'}
+    </div>
+  </div>`;
 }
 
 // ---------- 设置页 ----------
@@ -1078,7 +1115,7 @@ function renderSettings() {
   });
   $('#wipe').addEventListener('click', () => {
     if (!confirm('确定清空所有卡片和学习记录吗？这一步不能撤销（建议先导出备份）。')) return;
-    cards = {}; log = {}; tips = {};
+    cards = {}; log = {}; tips = {}; imports = []; saveImports();
     saveCards(); saveLog(); saveTips();
     toast('已清空'); renderSettings();
   });
@@ -1088,11 +1125,12 @@ function renderSettings() {
 // 备份里永远不包含 Claude API key 和 GitHub token
 function makeBackup() {
   const { apiKey, ...rest } = settings;
-  return { app: 'kiwiflashcards', version: 1, exported: new Date().toISOString(), cards, settings: rest, log, tips };
+  return { app: 'kiwiflashcards', version: 1, exported: new Date().toISOString(), cards, settings: rest, log, tips, imports };
 }
 function applyBackup(d) {
   if (d.app !== 'kiwiflashcards' || !d.cards) throw new Error('不是 Kiwi Flashcards 的备份文件');
-  cards = d.cards; log = d.log || {}; tips = d.tips || {};
+  cards = d.cards; log = d.log || {}; tips = d.tips || {}; imports = d.imports || [];
+  saveImports();
   settings = deepMerge(deepMerge(structuredClone(DEFAULT_SETTINGS), d.settings || {}), { apiKey: settings.apiKey });
   fixLog();
   markDirty.off = true;
