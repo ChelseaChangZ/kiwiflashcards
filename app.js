@@ -192,6 +192,15 @@ function goalFor(date) { return date === todayStr() ? settings.dailyGoal : (log[
 function studied(date) { return (log[date]?.reviewed || 0) > 0; }
 function checkedIn(date) { return studied(date) && log[date].reviewed >= Math.max(1, goalFor(date)); }
 
+// 最近一天的所有口语小练习（同一天可能有好几个文件）
+function latestTips() {
+  const keys = Object.keys(tips).sort();
+  if (!keys.length) return null;
+  const day = keys[keys.length - 1].slice(0, 10);
+  const list = keys.filter((k) => k.slice(0, 10) === day).map((k) => tips[k]).filter((t, i, a) => a.indexOf(t) === i);
+  return { date: day, list };
+}
+
 function streak() {
   let n = 0;
   const d = new Date();
@@ -336,7 +345,9 @@ function importWorkbook(wb, fileName) {
       }
     }
   }
-  if (result.tip) { tips[date] = result.tip; saveTips(); }
+  // 同一天可能有多个文件（…-2026-11-29.xlsx、…-2026-11-29-2.xlsx），口语小练习按文件分别保存
+  const tipKey = (fileName.match(/\d{4}-\d{2}-\d{2}(-[^.\s]+)?/) || [date])[0];
+  if (result.tip) { tips[tipKey] = result.tip; saveTips(); }
   saveCards();
   return result;
 }
@@ -533,8 +544,7 @@ function renderHome() {
   const totalNew = Object.values(counts).reduce((a, c) => a + c.fresh, 0);
   const mastered = Object.values(cards).filter((c) => c.srs.state === 'review' && c.srs.interval >= 21).length;
   const doneToday = log[todayStr()]?.reviewed || 0;
-  const tipDates = Object.keys(tips).sort();
-  const tipDate = tipDates[tipDates.length - 1];
+  const tip = latestTips();
   const hasCards = Object.keys(cards).length > 0;
 
   app.innerHTML = `
@@ -543,7 +553,7 @@ function renderHome() {
       <div class="stat"><b>${doneToday}<small class="muted" style="font-size:14px"> / ${settings.dailyGoal}</small></b><span>${checkedIn(todayStr()) ? '✅ 今日已打卡' : '今日打卡进度'}</span></div>
       <div class="stat"><b>${mastered}</b><span>已掌握</span></div>
     </div>
-    ${tipDate ? `<div class="tip"><div class="t">🗣️ 今日口语小练习 <span class="muted small">（来自 ${esc(tipDate)}）</span></div>${nl(tips[tipDate])}</div>` : ''}
+    ${tip ? `<div class="tip"><div class="t">🗣️ 今日口语小练习 <span class="muted small">（来自 ${esc(tip.date)}）</span></div>${tip.list.map(nl).join('<hr style="border:0;border-top:1.5px dashed rgba(0,0,0,.12);margin:8px 0">')}</div>` : ''}
     <h2>今天要练 ${totalDue} 张复习 + ${totalNew} 张新卡</h2>
     ${hasCards ? '' : `<div class="panel empty">还没有卡片哦 🐣<br>去「导入」上传你的 Excel 吧<br><br><button class="btn" id="goImport">去导入</button></div>`}
     <div class="decks">
@@ -922,7 +932,8 @@ function renderImport() {
         out.push(`<div class="feedback bad"><b>❌ ${esc(file.name)}</b> 读取失败：${esc(err.message)}</div>`);
       }
     }
-    $('#importResult').innerHTML = out.join('') + `<button class="btn mint" id="goHome">去练习 →</button>`;
+    $('#importResult').querySelector('#goHome')?.remove();
+    $('#importResult').insertAdjacentHTML('beforeend', out.join('') + `<button class="btn mint" id="goHome">去练习 →</button>`);
     syncSoon();
     $('#goHome').addEventListener('click', () => setTab('home'));
     e.target.value = '';
@@ -1146,8 +1157,7 @@ function statusSummary() {
   const dayInfo = (ds) => ({ date: ds, reviewed: log[ds]?.reviewed || 0, goal: goalFor(ds), checkedIn: checkedIn(ds) });
   const recent = [];
   for (let i = 29; i >= 0; i--) { const ds = day(-i); recent.push({ date: ds, reviewed: log[ds]?.reviewed || 0, checkedIn: checkedIn(ds) }); }
-  const tipDates = Object.keys(tips).sort();
-  const lastTip = tipDates[tipDates.length - 1];
+  const tip = latestTips();
   return {
     app: 'kiwiflashcards',
     note: 'Kiwi 的打卡摘要。日期是 Kiwi 本地时区，每天从凌晨 4 点算起（0–4 点算前一天）。dueByEndOfTomorrow = 到明天结束前要复习的卡片（新卡按每日上限计）。',
@@ -1166,7 +1176,7 @@ function statusSummary() {
     totalCards: Object.fromEntries(Object.keys(TYPES).map((t) => [t, Object.values(cards).filter((c) => c.type === t).length])),
     mastered: Object.values(cards).filter((c) => c.srs.state === 'review' && c.srs.interval >= 21).length,
     last30Days: recent,
-    latestSpeakingPractice: lastTip ? { date: lastTip, text: tips[lastTip] } : null,
+    latestSpeakingPractice: tip ? { date: tip.date, text: tip.list.join('\n\n') } : null,
   };
 }
 
