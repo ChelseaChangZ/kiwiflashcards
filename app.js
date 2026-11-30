@@ -188,6 +188,18 @@ function fixLog() {
   if (changed) store.set('fc_log', log);
 }
 
+// 改成凌晨 4 点分界之前，复习卡的到期时间是午夜 0 点；挪到 4 点，免得熬夜时提前冒出「明天」的卡
+function fixDueTimes() {
+  if (store.get('fc_due4am', false)) return;
+  for (const c of Object.values(cards)) {
+    if (c.srs.state !== 'review' || !c.srs.due) continue;
+    const d = new Date(c.srs.due);
+    if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) c.srs.due += DAY_START_HOUR * 3600 * 1000;
+  }
+  store.set('fc_cards', cards);
+  store.set('fc_due4am', true);
+}
+
 // ---------- 打卡 ----------
 // 当天练习数 >= 打卡门槛 = 打卡成功。过去的日子按当天记录的门槛算，今天按现在的设置算。
 function goalFor(date) { return date === todayStr() ? settings.dailyGoal : (log[date]?.goal ?? settings.dailyGoal); }
@@ -1336,5 +1348,6 @@ $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') clos
 
 // ---------- 启动 ----------
 fixLog();
+fixDueTimes();
 setTab('home');
 pullOnOpen({ force: true });
