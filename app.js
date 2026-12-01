@@ -767,12 +767,12 @@ function renderCard(card, dir) {
       </div>
     </div>
     <div id="actions" class="row" style="margin-top:14px">
-      ${answerMode === 'type' ? `<button class="btn ghost" id="skipCheck">不会，看答案</button><button class="btn grow" id="checkBtn">检查</button>` : `<button class="btn grow" id="flipBtn">翻面看答案</button>`}
+      ${answerMode === 'type' ? `<button class="btn ghost" id="skipCheck">不会，看答案</button><button class="btn grow" id="checkBtn">检查</button>` : `<button class="btn grow" id="flipBtn">翻面看答案<kbd>空格</kbd></button>`}
     </div>
     <div id="grades" class="grades" hidden>
-      <button class="btn red" data-grade="0">😵 忘了</button>
-      <button class="btn sun" data-grade="1">🤔 模糊</button>
-      <button class="btn mint" data-grade="2">😊 记得</button>
+      <button class="btn red" data-grade="0">😵 忘了<kbd>1</kbd></button>
+      <button class="btn sun" data-grade="1">🤔 模糊<kbd>2</kbd></button>
+      <button class="btn mint" data-grade="2">😊 记得<kbd>3</kbd></button>
     </div>`;
 
   $('#quit').addEventListener('click', () => { if (confirmQuit()) { if (session.done > 0) syncSoon(); endSession(); } });
@@ -781,6 +781,8 @@ function renderCard(card, dir) {
     $('#actions').hidden = true;
     $('#grades').hidden = false;
     if (hint != null) $(`[data-grade="${hint}"]`).classList.add('hint');
+    // 让焦点离开答案输入框，这样可以直接按 1/2/3 评分
+    if (document.activeElement && document.activeElement.id === 'answer') document.activeElement.blur();
     bindDrill(card);
   };
   $('#flipBtn')?.addEventListener('click', () => showBack());
@@ -812,6 +814,25 @@ function renderCard(card, dir) {
     nextCard();
   }));
 }
+
+// 电脑端快捷键：空格翻面，1/2/3 = 忘了/模糊/记得。在输入框里打字时不拦截。
+document.addEventListener('keydown', (e) => {
+  if (!session || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (!$('#modal').classList.contains('hidden')) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  const visible = (sel) => { const el = $(sel); return el && !el.disabled && !el.closest('[hidden]') ? el : null; };
+  if (e.code === 'Space' || e.key === ' ') {
+    e.preventDefault(); // 不滚动页面，也不触发当前聚焦按钮的点击
+    if (!e.repeat) visible('#flipBtn')?.click();
+    return;
+  }
+  const g = { 1: 0, 2: 1, 3: 2 }[e.key];
+  if (g != null && !e.repeat) {
+    const b = visible(`#grades [data-grade="${g}"]`);
+    if (b) { e.preventDefault(); b.click(); }
+  }
+});
 
 function confirmQuit() {
   return session.done === 0 || window.confirm('确定结束这次练习吗？已经练过的进度会保存。');
