@@ -795,9 +795,9 @@ function renderCard(card, dir, prevGrade = null) {
       ${answerMode === 'type' ? `<button class="btn ghost" id="skipCheck">不会，看答案</button><button class="btn grow" id="checkBtn">检查</button>` : `<button class="btn grow" id="flipBtn">翻面看答案<kbd>空格</kbd></button>`}
     </div>
     <div id="grades" class="grades" hidden>
-      <button class="btn red" data-grade="0">😵 忘了<kbd>3</kbd></button>
-      <button class="btn sun" data-grade="1">🤔 模糊<kbd>2</kbd></button>
       <button class="btn mint" data-grade="2">😊 记得<kbd>1</kbd></button>
+      <button class="btn sun" data-grade="1">🤔 模糊<kbd>2</kbd></button>
+      <button class="btn red" data-grade="0">😵 忘了<kbd>3</kbd></button>
     </div>`;
 
   $('#quit').addEventListener('click', () => { if (confirmQuit()) { if (session.done > 0) syncSoon(); endSession(); } });
