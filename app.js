@@ -795,9 +795,9 @@ function renderCard(card, dir, prevGrade = null) {
       ${answerMode === 'type' ? `<button class="btn ghost" id="skipCheck">不会，看答案</button><button class="btn grow" id="checkBtn">检查</button>` : `<button class="btn grow" id="flipBtn">翻面看答案<kbd>空格</kbd></button>`}
     </div>
     <div id="grades" class="grades" hidden>
-      <button class="btn red" data-grade="0">😵 忘了<kbd>1</kbd></button>
+      <button class="btn red" data-grade="0">😵 忘了<kbd>3</kbd></button>
       <button class="btn sun" data-grade="1">🤔 模糊<kbd>2</kbd></button>
-      <button class="btn mint" data-grade="2">😊 记得<kbd>3</kbd></button>
+      <button class="btn mint" data-grade="2">😊 记得<kbd>1</kbd></button>
     </div>`;
 
   $('#quit').addEventListener('click', () => { if (confirmQuit()) { if (session.done > 0) syncSoon(); endSession(); } });
@@ -851,7 +851,7 @@ function renderCard(card, dir, prevGrade = null) {
 
 const GRADE_NAME = { 0: '忘了', 1: '模糊', 2: '记得' };
 
-// 电脑端快捷键：空格翻面，1/2/3 = 忘了/模糊/记得，Q = 回到上一张。在输入框里打字时不拦截。
+// 电脑端快捷键：空格翻面，1/2/3 = 记得/模糊/忘了，Q = 回到上一张。在输入框里打字时不拦截。
 document.addEventListener('keydown', (e) => {
   if (!session || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
   if (!$('#modal').classList.contains('hidden')) return;
@@ -868,7 +868,7 @@ document.addEventListener('keydown', (e) => {
     if (b) { e.preventDefault(); b.click(); }
     return;
   }
-  const g = { 1: 0, 2: 1, 3: 2 }[e.key];
+  const g = { 1: 2, 2: 1, 3: 0 }[e.key]; // 1 = 记得，2 = 模糊，3 = 忘了
   if (g != null && !e.repeat) {
     const b = visible(`#grades [data-grade="${g}"]`);
     if (b) { e.preventDefault(); b.click(); }
