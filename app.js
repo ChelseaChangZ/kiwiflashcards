@@ -673,8 +673,12 @@ function renderDone() {
   app.innerHTML = `<div class="done panel"><div class="big">🎉</div><h2>今天这一组完成啦！</h2>
     <p>记得 ${s[2]} · 模糊 ${s[1]} · 忘了 ${s[0]}</p>
     <p class="muted">忘了和模糊的卡片会按记忆曲线很快再出现，记得的会隔几天再来。</p>
-    <button class="btn" id="backHome">回到首页</button></div>`;
+    <div class="row" style="justify-content:center;gap:10px;flex-wrap:wrap">
+      ${session.undo ? `<button class="btn ghost" id="undoBtn">↩ 改一下最后一张<kbd>Q</kbd></button>` : ''}
+      <button class="btn" id="backHome">回到首页</button>
+    </div></div>`;
   $('#backHome').addEventListener('click', endSession);
+  $('#undoBtn')?.addEventListener('click', goBack);
   confetti();
   syncSoon();
 }
@@ -743,13 +747,33 @@ function cardView(card, dir, answerMode) {
   };
 }
 
-function renderCard(card, dir) {
+// 回退上一张：只保留最近一次评分前的状态，所以最多只能退一步
+function goBack() {
+  const u = session?.undo;
+  if (!u || !cards[u.cardId]) return;
+  session.undo = null;
+  const card = cards[u.cardId];
+  card.srs = u.srs;
+  if (u.logEntry) log[u.logDay] = u.logEntry; else delete log[u.logDay];
+  session.queue = u.queue;
+  session.done = u.done;
+  session.total = u.total;
+  session.stats = u.stats;
+  saveLog();
+  saveCards();
+  renderCard(card, u.dir, u.grade);
+}
+
+// prevGrade 不为空时，是回退回来的卡片：直接显示答案，标出上次选的评分，可以重新选
+function renderCard(card, dir, prevGrade = null) {
   const answerMode = session.opts.answer;
+  const back = prevGrade != null;
   const v = cardView(card, dir, answerMode);
   const pct = session.total ? Math.round((session.done / session.total) * 100) : 0;
   app.innerHTML = `
     <div class="session-top">
       <button class="close" id="quit" title="结束">✕</button>
+      ${!back && session.undo ? `<button class="close undo" id="undoBtn" title="回到上一张（键盘 Q）">↩</button>` : ''}
       <div class="progress"><i style="width:${pct}%"></i></div>
       <span class="muted small">${session.queue.length + 1} 张</span>
     </div>
@@ -758,7 +782,8 @@ function renderCard(card, dir) {
       <div class="ask">${esc(v.ask)}</div>
       <div class="front">${v.front}</div>
       ${v.sub ? `<div class="sub">${v.sub}</div>` : ''}
-      ${answerMode === 'type' ? `<div class="answer-box"><textarea id="answer" rows="2" placeholder="在这里输入你的答案…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></div>` : ''}
+      ${back ? `<div class="feedback mid">↩ 回到了上一张。上次选的是「${GRADE_NAME[prevGrade]}」（框出来的那个），可以重新选；按原来的也行。</div>` : ''}
+      ${answerMode === 'type' && !back ? `<div class="answer-box"><textarea id="answer" rows="2" placeholder="在这里输入你的答案…" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></div>` : ''}
       <div id="result"></div>
       <div id="back" hidden><hr>${v.back}
         ${v.drill ? `<div class="extra"><b>✏️ 附加题（可跳过）：</b>${nl(v.drill)}
@@ -785,6 +810,7 @@ function renderCard(card, dir) {
     if (document.activeElement && document.activeElement.id === 'answer') document.activeElement.blur();
     bindDrill(card);
   };
+  $('#undoBtn')?.addEventListener('click', goBack);
   $('#flipBtn')?.addEventListener('click', () => showBack());
   $('#skipCheck')?.addEventListener('click', () => showBack(0));
   const ans = $('#answer');
@@ -802,6 +828,13 @@ function renderCard(card, dir) {
   });
   $$('[data-grade]').forEach((b) => b.addEventListener('click', () => {
     const g = Number(b.dataset.grade);
+    // 评分前先存一份，用来回退
+    const t = todayStr();
+    session.undo = {
+      cardId: card.id, dir, grade: g, srs: { ...card.srs },
+      logDay: t, logEntry: log[t] ? JSON.parse(JSON.stringify(log[t])) : null,
+      queue: [...session.queue], done: session.done, total: session.total, stats: { ...session.stats },
+    };
     schedule(card, g);
     session.stats[g]++;
     session.done++;
@@ -813,9 +846,12 @@ function renderCard(card, dir) {
     }
     nextCard();
   }));
+  if (back) showBack(prevGrade);
 }
 
-// 电脑端快捷键：空格翻面，1/2/3 = 忘了/模糊/记得。在输入框里打字时不拦截。
+const GRADE_NAME = { 0: '忘了', 1: '模糊', 2: '记得' };
+
+// 电脑端快捷键：空格翻面，1/2/3 = 忘了/模糊/记得，Q = 回到上一张。在输入框里打字时不拦截。
 document.addEventListener('keydown', (e) => {
   if (!session || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
   if (!$('#modal').classList.contains('hidden')) return;
@@ -825,6 +861,11 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.key === ' ') {
     e.preventDefault(); // 不滚动页面，也不触发当前聚焦按钮的点击
     if (!e.repeat) visible('#flipBtn')?.click();
+    return;
+  }
+  if ((e.key === 'q' || e.key === 'Q') && !e.repeat) {
+    const b = visible('#undoBtn');
+    if (b) { e.preventDefault(); b.click(); }
     return;
   }
   const g = { 1: 0, 2: 1, 3: 2 }[e.key];
