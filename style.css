@@ -170,3 +170,10 @@ textarea { resize: vertical; min-height: 70px; }
 .cal-legend { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
 
 .row > .field.grow { flex: 1 1 140px; min-width: 0; }
+
+/* 电脑端快捷键提示（触屏设备上不显示） */
+.btn kbd {
+  display: none; margin-left: 6px; padding: 1px 6px; border-radius: 6px;
+  font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.5; background: rgba(255,255,255,.35); opacity: .85;
+}
+@media (hover: hover) and (pointer: fine) { .btn kbd { display: inline-block; } }
